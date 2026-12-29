@@ -12,7 +12,9 @@ export function summarize(list: FullRsvp[]) {
     total: people.length, fishing: count((p) => p.activity === "fish"), socializing: count((p) => p.activity === "socialize"),
     licensed: count((p) => p.license === "yes"), needsLicense: count((p) => p.license === "no"), unsure: count((p) => p.license === "unsure"),
     ownGear: count((p) => p.gear === "own"), renting: count((p) => p.gear === "rent"), wantsHelp: count((p) => p.wantsHelp),
-    under16: count((p) => !p.is16Plus), checkedIn: count((p) => Boolean(p.checkedInAt)),
+    under16: count((p) => !p.is16Plus), unsigned: list.filter((r) => r.status === "confirmed" && r.waiverOn).flatMap((r) => r.people).filter((p) => !p.signed).length,
+    unpaid: list.filter((r) => r.status === "awaiting_payment").reduce((n, r) => n + r.people.length, 0),
+    checkedIn: count((p) => Boolean(p.checkedInAt)),
     waiting: list.filter((r) => r.status === "waitlisted" || r.status === "offered").reduce((n, r) => n + r.people.length, 0),
     packing: [...packing.values()],
   };

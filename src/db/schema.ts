@@ -11,7 +11,7 @@ export const SEATING = ["covered_at_water", "covered_nearby", "open_pier_benches
 export const AUDIENCES = ["public", "group", "private"] as const;
 export const OUTING_STATUSES = ["draft", "scheduled", "changed", "canceled", "completed"] as const;
 export const LICENSE_MODES = ["normal", "free_day", "license_free_area"] as const;
-export const RSVP_STATUSES = ["confirmed", "waitlisted", "offered", "canceled", "expired"] as const;
+export const RSVP_STATUSES = ["confirmed", "awaiting_payment", "waitlisted", "offered", "canceled", "expired"] as const;
 export const TOPICS = ["new_outings", "polls", "stocked_waters"] as const;
 
 export const spots = pgTable("spots", {
@@ -83,13 +83,16 @@ export const rsvps = pgTable("rsvps", {
   notes: text("notes").notNull().default(""),
   status: text("status", { enum: RSVP_STATUSES }).notNull(),
   offerExpiresAt: ts("offer_expires_at"),
+  /** When an unpaid gear rental gives up its spot. */
+  paymentDue: ts("payment_due"),
+  /** No longer used: replaced by waiver_signatures. */
   waiverVersion: integer("waiver_version"),
   waiverAcceptedAt: ts("waiver_accepted_at"),
   createdAt: createdAt(),
 }, (t) => [
   index("rsvps_outing").on(t.outingId),
   uniqueIndex("rsvps_one_active_per_email").on(t.outingId, t.email)
-    .where(sql`status in ('confirmed','waitlisted','offered')`),
+    .where(sql`status in ('confirmed','awaiting_payment','waitlisted','offered')`),
 ]);
 
 export const attendees = pgTable("attendees", {
@@ -99,6 +102,9 @@ export const attendees = pgTable("attendees", {
   name: text("name").notNull(),
   activity: text("activity", { enum: ["fish", "socialize"] }).notNull(),
   is16Plus: boolean("is_16_plus").notNull(),
+  isAdult: boolean("is_adult").notNull().default(true),
+  /** The private link this person (or their guardian) signs the waiver with. */
+  signToken: text("sign_token").notNull().unique().default(sql`gen_random_uuid()::text`),
   /** null when the question doesn't apply. */
   license: text("license", { enum: ["yes", "no", "unsure"] }),
   gear: text("gear", { enum: ["own", "rent"] }),
@@ -125,6 +131,42 @@ export const attendeeRentals = pgTable("attendee_rentals", {
   /** Price when they booked, so later price changes don't surprise anyone. */
   priceCents: integer("price_cents").notNull(),
 }, (t) => [primaryKey({ columns: [t.attendeeId, t.itemId] })]);
+
+export const payments = pgTable("payments", {
+  id: serial("id").primaryKey(),
+  rsvpId: integer("rsvp_id").notNull().references(() => rsvps.id, { onDelete: "cascade" }),
+  method: text("method", { enum: ["square", "manual"] }).notNull(),
+  orderId: text("order_id").unique(),
+  linkId: text("link_id"),
+  url: text("url"),
+  amountCents: integer("amount_cents").notNull(),
+  status: text("status", { enum: ["pending", "paid", "void"] }).notNull().default("pending"),
+  /** When we last asked Square about it. */
+  checkedAt: ts("checked_at"),
+  paidAt: ts("paid_at"),
+  refundedAt: ts("refunded_at"),
+  createdAt: createdAt(),
+}, (t) => [index("payments_rsvp").on(t.rsvpId)]);
+
+/** Signed waivers. They outlive the RSVP, and keep the exact text that was signed. */
+export const waiverSignatures = pgTable("waiver_signatures", {
+  id: serial("id").primaryKey(),
+  attendeeId: integer("attendee_id").unique().references(() => attendees.id, { onDelete: "set null" }),
+  outingId: text("outing_id").references(() => outings.id, { onDelete: "set null" }),
+  event: text("event").notNull(),
+  role: text("role", { enum: ["adult", "guardian"] }).notNull(),
+  guestName: text("guest_name").notNull(),
+  signerName: text("signer_name").notNull(),
+  signerEmail: text("signer_email").notNull(),
+  emergencyName: text("emergency_name").notNull(),
+  emergencyPhone: text("emergency_phone").notNull(),
+  stayingAdult: text("staying_adult").notNull().default(""),
+  signature: text("signature").notNull(),
+  photosOk: boolean("photos_ok").notNull(),
+  waiverVersion: integer("waiver_version").notNull(),
+  waiverText: text("waiver_text").notNull(),
+  signedAt: ts("signed_at").notNull(),
+});
 
 export const subscribers = pgTable("subscribers", {
   id: serial("id").primaryKey(),
@@ -183,4 +225,6 @@ export type Spot = typeof spots.$inferSelect;
 export type Outing = typeof outings.$inferSelect;
 export type Rsvp = typeof rsvps.$inferSelect;
 export type Attendee = typeof attendees.$inferSelect;
+export type Payment = typeof payments.$inferSelect;
+export type WaiverSignature = typeof waiverSignatures.$inferSelect;
 export type RentalItem = typeof rentalItems.$inferSelect;

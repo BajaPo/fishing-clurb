@@ -8,7 +8,7 @@ import { askLogin } from "../actions";
 export const metadata: Metadata = { title: "Admin login", robots: { index: false } };
 export default async function Login() {
   if (await getAdmin()) redirect("/admin");
-  const missing = [!adminEmails().length && "ADMIN_EMAILS", !emailReady() && "RESEND_API_KEY and EMAIL_FROM"].filter(Boolean);
+  const missing = [!adminEmails().length && "ADMIN_EMAILS", !emailReady() && "GMAIL_USER and GMAIL_APP_PASSWORD"].filter(Boolean);
   return (
     <>
       <h1 className="pt-2">admin login</h1>

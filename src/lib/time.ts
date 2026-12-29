@@ -26,4 +26,14 @@ export function buyDay(startsAt: Date): Date {
   while (day.weekday > 5) day = day.minus({ days: 1 });
   return day.toJSDate();
 }
+/**
+ * When gear must be paid for, and when renting closes: the end of the day two days before
+ * the outing. Outings on a Sunday or Monday close earlier, so there's a business day to shop.
+ */
+export function gearDeadline(startsAt: Date): Date {
+  const twoDaysBefore = et(startsAt).startOf("day").minus({ days: 1 }).toJSDate();
+  return new Date(Math.min(twoDaysBefore.getTime(), buyDay(startsAt).getTime()));
+}
+/** "the end of Thursday, ..." for a deadline that falls at midnight. */
+export const endOfDayBefore = (d: Date) => `the end of ${formatDay(new Date(d.getTime() - 1))}`;
 export const dayBounds = (d: Date) => ({ from: et(d).startOf("day").toJSDate(), to: et(d).endOf("day").toJSDate() });

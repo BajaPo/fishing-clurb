@@ -4,8 +4,9 @@ import { db } from "@/db";
 import { outings, rentalItems, spots, type Outing, type Spot } from "@/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { getGear, getUsage } from "@/lib/booking";
-import { emailReady } from "@/lib/env";
-import { audienceLabel, STATUS_LABELS } from "@/lib/labels";
+import { emailReady, paymentsReady } from "@/lib/env";
+import { refundsDue } from "@/lib/payments";
+import { audienceLabel, money, STATUS_LABELS } from "@/lib/labels";
 import { getWaiver } from "@/lib/settings";
 import { buyDay, formatRange, formatShortDay } from "@/lib/time";
 
@@ -23,8 +24,10 @@ export default async function AdminHome() {
   }
   const todo = [
     ...shortages.values(),
+    ...(await refundsDue()).map((r) => ({ text: `${r.name} paid ${money(r.cents)} and isn't coming. Decide on a refund.`, href: `/admin/outings/${r.outingId}` })),
+    !paymentsReady() && { text: "Square isn't connected, so guests can't rent gear yet.", href: "/admin/settings" },
     !emailReady() && { text: "Email isn't set up, so guests get no confirmations or reminders.", href: "/admin/settings" },
-    !(await getWaiver()) && { text: "No waiver yet. RSVPs work, but guests aren't asked to agree to one.", href: "/admin/settings" },
+    !(await getWaiver()) && { text: "No waiver yet. RSVPs work, but guests aren't asked to sign one.", href: "/admin/settings" },
     !gear.some((g) => g.active && g.priceCents != null && g.quantity > 0) && { text: "No rental gear is on offer. Add a price and how many you have.", href: "/admin/gear" },
   ].filter((t) => t !== false);
   const live = items.filter((i) => i.o.status !== "draft" && i.o.status !== "completed" && i.o.endsAt > now).reverse();

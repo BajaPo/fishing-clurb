@@ -1,10 +1,11 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { AUDIENCES, LICENSE_MODES, outings, SEATING, spots, WATER_TYPES, type Outing, type Spot } from "@/db/schema";
+import { AUDIENCES, LICENSE_MODES, outings, rsvps, SEATING, spots, WATER_TYPES, type Outing, type Spot } from "@/db/schema";
 import { loadOuting, processWaitlist, withBookingLock } from "./booking";
+import { flagRefund } from "./payments";
 import { closedReasons, overrideKey } from "./season";
-import { etToDate } from "./time";
+import { etToDate, gearDeadline } from "./time";
 import { newId, newInviteCode, normalizeCode } from "./tokens";
 
 const text = (max = 2000) => z.string().trim().max(max).default("");
@@ -96,6 +97,10 @@ export async function saveOuting(id: string | null, f: OutingForm): Promise<Save
       }
     }
     const [row] = await tx.update(outings).set({ ...values, ...override, ...extra }).where(eq(outings.id, id)).returning();
+    if (old.startsAt.getTime() !== values.startsAt.getTime()) { // a new date means a new deadline, with a day to act on it
+      const due = Math.min(Math.max(gearDeadline(values.startsAt).getTime(), Date.now() + 86_400_000), values.startsAt.getTime());
+      await tx.update(rsvps).set({ paymentDue: new Date(due) }).where(and(eq(rsvps.outingId, id), eq(rsvps.status, "awaiting_payment")));
+    }
     await processWaitlist(tx, row!); // a higher limit may let people in
     return { ok: true, id };
   });
@@ -121,6 +126,7 @@ export async function cancelOuting(id: string) {
     if (!found || !isLive(found.outing)) return;
     await tx.update(outings).set({ status: "canceled", pendingNotice: "canceled", noticeVersion: found.outing.noticeVersion + 1 })
       .where(eq(outings.id, id));
+    for (const r of await tx.select({ id: rsvps.id }).from(rsvps).where(and(eq(rsvps.outingId, id), eq(rsvps.status, "confirmed")))) await flagRefund(tx, r.id);
   });
 }
 

@@ -5,19 +5,23 @@ import { LICENSE_URL, money } from "@/lib/labels";
 import { asks, MAX_PARTY } from "@/lib/rsvp-schema";
 
 type Person = {
-  name: string; activity: "fish" | "socialize" | null; is16Plus: boolean | null;
+  name: string; activity: "fish" | "socialize" | null; age: "adult" | "teen" | "child" | null;
   license: "yes" | "no" | "unsure" | null; gear: "own" | "rent" | null; rentals: number[]; wantsHelp: boolean;
 };
 type Gear = { id: number; name: string; description: string; priceCents: number; left: number; canOrder: boolean };
 type Props = {
-  license: { required: boolean; name: string; text: string }; gear: Gear[]; askWaiver: boolean;
+  license: { required: boolean; name: string; text: string }; gear: Gear[];
+  /** Why nobody can rent right now. */
+  rentalsClosed: string | null;
+  /** "the end of Thursday, ..." */
+  payBy: string;
 } & (
   | { mode: "new"; submit: (raw: unknown, trap: string) => Promise<{ error: string } | { token: string } | { existing: true }>; initial?: undefined }
   | { mode: "edit"; submit: (raw: unknown) => Promise<{ error: string } | { token: string }>; initial: { people: Person[]; phone: string; notes: string } }
 );
-const blank = (): Person => ({ name: "", activity: null, is16Plus: null, license: null, gear: null, rentals: [], wantsHelp: false });
+const blank = (age: Person["age"] = null): Person => ({ name: "", activity: null, age, license: null, gear: null, rentals: [], wantsHelp: false });
 
-function Choices<T extends string | boolean>({ legend, name, value, options, onPick }: {
+function Choices<T extends string>({ legend, name, value, options, onPick }: {
   legend: string; name: string; value: T | null; options: [T, string][]; onPick: (v: T) => void;
 }) {
   return (
@@ -33,9 +37,9 @@ function Choices<T extends string | boolean>({ legend, name, value, options, onP
 }
 
 export function RsvpForm(props: Props) {
-  const { license, gear, askWaiver, initial } = props;
+  const { license, gear, rentalsClosed, payBy, initial } = props;
   const editing = props.mode === "edit";
-  const [people, setPeople] = useState<Person[]>(initial?.people ?? [blank()]);
+  const [people, setPeople] = useState<Person[]>(initial?.people ?? [blank("adult")]);
   const [error, setError] = useState("");
   const [existing, setExisting] = useState(false);
   const [pending, start] = useTransition();
@@ -51,7 +55,7 @@ export function RsvpForm(props: Props) {
     const f = new FormData(e.currentTarget);
     const raw = {
       email: f.get("email") ?? "", phone: f.get("phone"), notes: f.get("notes"), people,
-      isAdult: f.get("isAdult") === "on", waiver: f.get("waiver") === "on", joinList: f.get("joinList") === "on",
+      isAdult: f.get("isAdult") === "on", joinList: f.get("joinList") === "on",
     };
     start(async () => {
       let result;
@@ -99,9 +103,9 @@ export function RsvpForm(props: Props) {
               <input className="field mt-1 font-normal" autoComplete={i === 0 ? "name" : "off"} maxLength={80} required value={p.name} onChange={(e) => update(i, { name: e.target.value })} /></label>
             <Choices legend={i === 0 ? "Are you coming to fish or to socialize?" : `Is ${who} coming to fish or to socialize?`} name={`activity-${i}`} value={p.activity}
               options={[["fish", "Fish"], ["socialize", "Just socialize"]]} onPick={(activity) => update(i, { activity })} />
-            <Choices legend={i === 0 ? "Are you 16 or older?" : "Is this person 16 or older?"} name={`age-${i}`} value={p.is16Plus}
-              options={[[true, "Yes"], [false, "No"]]} onPick={(is16Plus) => update(i, { is16Plus })} />
-            {p.activity === "fish" && p.is16Plus && !license.required && <p>{license.text}</p>}
+            {i > 0 && <Choices legend="How old is this person?" name={`age-${i}`} value={p.age}
+              options={[["adult", "18 or older"], ["teen", "16 or 17"], ["child", "Under 16"]]} onPick={(age) => update(i, { age })} />}
+            {p.activity === "fish" && p.age !== "child" && !license.required && <p>{license.text}</p>}
             {q.license && (
               <div className="space-y-3">
                 <Choices legend={i === 0 ? "Do you already have a Maryland fishing license?" : `Does ${who} already have a Maryland fishing license?`} name={`license-${i}`} value={p.license}
@@ -119,21 +123,22 @@ export function RsvpForm(props: Props) {
               <>
                 <Choices legend={i === 0 ? "Do you have your own gear, or do you need to rent?" : `Does ${who} have gear, or need to rent?`} name={`gear-${i}`} value={p.gear}
                   options={[["own", "Has gear"], ["rent", "Needs to rent"]].map(([v, t]) => [v, i === 0 ? (v === "own" ? "I have gear" : "I need to rent") : t] as ["own" | "rent", string])}
-                  onPick={(v) => update(i, { gear: v, rentals: v === "rent" && gear.length === 1 && (gear[0]!.canOrder || gear[0]!.left > asked(gear[0]!.id)) ? [gear[0]!.id] : [] })} />
-                {p.gear === "rent" && (gear.length ? (
+                  onPick={(v) => update(i, { gear: v, rentals: v === "rent" && !rentalsClosed && gear.length === 1 && (gear[0]!.canOrder || gear[0]!.left > asked(gear[0]!.id)) ? [gear[0]!.id] : [] })} />
+                {p.gear === "rent" && rentalsClosed && <p className="rounded-lg border-2 border-black p-3"><b>{rentalsClosed}</b> Choose “{i === 0 ? "I have gear" : "Has gear"}” if you can borrow some, or come to socialize.</p>}
+                {p.gear === "rent" && (gear.length ? (!rentalsClosed || p.rentals.length > 0) && (
                   <div className="space-y-2" role="group" aria-label="Rental gear">
                     {gear.map((g) => {
                       const on = p.rentals.includes(g.id), left = g.left - asked(g.id);
                       return (
                         <label key={g.id} className="choice items-start!">
-                          <input type="checkbox" className="mt-0.5" checked={on} disabled={!on && left < 1 && !g.canOrder}
+                          <input type="checkbox" className="mt-0.5" checked={on} disabled={!on && (Boolean(rentalsClosed) || (left < 1 && !g.canOrder))}
                             onChange={() => update(i, { rentals: on ? p.rentals.filter((x) => x !== g.id) : [...p.rentals, g.id] })} />
                           <span>{g.name}, {money(g.priceCents)}<span className="hint block font-normal">{g.description} {left > 0 ? `${left} left.` : on ? "This one's yours." : g.canOrder ? "All taken, but we'll get another one for you." : "None left."}</span></span>
                         </label>
                       );
                     })}
                   </div>
-                ) : <p className="rounded-lg border-2 border-black p-3">We don&apos;t have rental gear for this outing yet. Choose “{i === 0 ? "I have gear" : "Has gear"}” if you can borrow some, or come to socialize.</p>)}
+                ) : !rentalsClosed && <p className="rounded-lg border-2 border-black p-3">We don&apos;t have rental gear for this outing yet. Choose “{i === 0 ? "I have gear" : "Has gear"}” if you can borrow some, or come to socialize.</p>)}
                 <label className="tick"><input type="checkbox" checked={p.wantsHelp} onChange={(e) => update(i, { wantsHelp: e.target.checked })} />
                   <span><b>Want help with the gross bits?</b> Baiting, unhooking, cleaning. We&apos;re on it.</span></label>
               </>
@@ -146,12 +151,12 @@ export function RsvpForm(props: Props) {
         <label className="block font-bold">Anything we should know? <span className="font-normal">(optional)</span>
           <textarea className="field mt-1 font-normal" name="notes" rows={3} maxLength={1000} defaultValue={initial?.notes} /></label>
         <p className="rounded-lg bg-wash p-4" aria-live="polite">
-          The outing is free. {total > 0 ? <b>Gear to pay for in person: {money(total)}.</b> : "You don't owe anything."}
+          The outing is free. {total > 0
+            ? <><b>Gear rental: {money(total)}, paid online by card.</b> {editing ? "If you haven't paid yet, your" : "You'll pay on the next page. Your"} spot isn&apos;t confirmed until you do. Pay by {payBy}, or it goes to someone else.</>
+            : "You don't owe anything."}
         </p>
         <label className="tick"><input type="checkbox" name="isAdult" required defaultChecked={editing} />
           <span>I&apos;m 18 or older, and I&apos;m responsible for anyone under 18 in my group.</span></label>
-        {askWaiver && <label className="tick"><input type="checkbox" name="waiver" required />
-          <span>I&apos;ve read and agree to the <a href="/waiver" target="_blank" rel="noopener">waiver (opens a new tab)</a> for everyone in my group.</span></label>}
         {!editing && <label className="tick"><input type="checkbox" name="joinList" /><span>Also add me to the mailing list for new outings and votes.</span></label>}
         <div className="absolute -left-[9999px]" aria-hidden="true"><input name="club_nickname" tabIndex={-1} autoComplete="off" /></div>
         <div ref={message} tabIndex={-1} role="alert" className="outline-none">

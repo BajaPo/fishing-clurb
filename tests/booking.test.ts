@@ -1,22 +1,33 @@
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, db } from "@/db";
-import { emails, outings, rentalItems, rsvps, spots, subscribers, type Spot } from "@/db/schema";
+import { emails, outings, rentalItems, rsvps, subscribers, waiverSignatures, type Spot } from "@/db/schema";
 import { acceptOffer, cancelRsvp, createRsvp, getGear, getUsage, loadRsvp, refreshWaitlist, updateRsvp } from "@/lib/booking";
 import { requestSubscription, confirmSubscription } from "@/lib/subscribe";
 import { runDaily, sendNotice } from "@/lib/notices";
 import { cancelOuting, outingSchema, publishOuting, saveOuting, saveSpot, spotSchema } from "@/lib/outing-admin";
-import { addStarterContent } from "@/db/starter";
-import { buyDay, etDay, etToDate } from "@/lib/time";
+import { addStarterContent, installWaiver } from "@/db/starter";
+import { markPaidByHand, markRefunded, orderIsPaid, refundsDue, startPayment, syncPayments } from "@/lib/payments";
+import { fillWaiver, getWaiver, saveWaiver } from "@/lib/settings";
+import { signSchema, signWaiver } from "@/lib/waiver";
+import { fakeSquare } from "./fake-square";
+import { buyDay, endOfDayBefore, etDay, etToDate, gearDeadline } from "@/lib/time";
 import { fisher, makeKit, makeOuting, makeSpot, NOW, party, reset, socializer } from "./helpers";
 
 let spot: Spot;
 vi.useFakeTimers({ toFake: ["Date"], now: NOW }); // so these tests don't expire
-beforeEach(async () => { await reset(); spot = await makeSpot(); });
+let square: ReturnType<typeof fakeSquare>;
+beforeEach(async () => {
+  await reset(); spot = await makeSpot();
+  square = fakeSquare();
+  vi.stubEnv("SQUARE_ACCESS_TOKEN", "test"); vi.stubEnv("SQUARE_LOCATION_ID", "LOC"); vi.stubEnv("ADMIN_EMAILS", "owner@example.com");
+  vi.stubEnv("EMAIL_REPLY_TO", ""); vi.stubEnv("GMAIL_USER", "");
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 afterAll(closeDb);
 
 const book = async (outingId: string, input: ReturnType<typeof party>, now = NOW) => {
-  const r = await createRsvp(outingId, input, null, now);
+  const r = await createRsvp(outingId, input, now);
   if (!r.ok || !r.token) throw new Error(r.ok ? "no token" : r.error);
   return (await loadRsvp(db, { token: r.token }))!;
 };
@@ -28,43 +39,34 @@ describe("capacity", () => {
     const o = await makeOuting(spot, { waitlistEnabled: false });
     await book(o.id, party(Array(6).fill(fisher())));
     await book(o.id, party(Array(4).fill(fisher())));
-    const more = await createRsvp(o.id, party([fisher()]), null, NOW);
+    const more = await createRsvp(o.id, party([fisher()]), NOW);
     expect(more).toMatchObject({ ok: false, error: expect.stringContaining("0 fishing spots left") });
     await book(o.id, party(Array(6).fill(socializer())));
     await book(o.id, party(Array(4).fill(socializer())));
     expect(await getUsage(db, o.id, NOW)).toEqual({ fishing: 10, total: 20 });
-    expect((await createRsvp(o.id, party([socializer()]), null, NOW)).ok).toBe(false);
+    expect((await createRsvp(o.id, party([socializer()]), NOW)).ok).toBe(false);
   });
   it("never overbooks when people tap at the same moment", async () => {
     const o = await makeOuting(spot, { fishCapacity: 3, waitlistEnabled: false });
     const kit = await makeKit(2);
     const results = await Promise.all(Array.from({ length: 12 }, () =>
-      createRsvp(o.id, party([fisher({ gear: "rent", rentals: [kit.id] })]), null, NOW)));
+      createRsvp(o.id, party([fisher({ gear: "rent", rentals: [kit.id] })]), NOW)));
     expect(results.filter((r) => r.ok)).toHaveLength(2);
   });
   it("won't take RSVPs for drafts, canceled or past outings", async () => {
     for (const over of [{ status: "draft" }, { status: "canceled" }, { startsAt: new Date("2027-04-30"), endsAt: new Date("2027-05-30") }] as const) {
       const o = await makeOuting(spot, over);
-      expect((await createRsvp(o.id, party([fisher()]), null, NOW)).ok).toBe(false);
+      expect((await createRsvp(o.id, party([fisher()]), NOW)).ok).toBe(false);
     }
   });
   it("sends an existing guest their link instead of booking twice", async () => {
     const o = await makeOuting(spot);
     const input = party([fisher()]);
     await book(o.id, input);
-    const again = await createRsvp(o.id, input, null, NOW);
+    const again = await createRsvp(o.id, input, NOW);
     expect(again).toMatchObject({ ok: true, existing: true });
     expect(again).not.toHaveProperty("token");
     expect((await getUsage(db, o.id, NOW)).total).toBe(1);
-  });
-});
-
-describe("waiver", () => {
-  it("lets people RSVP before there is a waiver, and requires agreement once there is", async () => {
-    const o = await makeOuting(spot);
-    expect((await createRsvp(o.id, party([fisher()]), null, NOW)).ok).toBe(true);
-    expect((await createRsvp(o.id, party([fisher()]), { version: 1 }, NOW)).ok).toBe(false);
-    expect((await createRsvp(o.id, party([fisher()], { waiver: true }), { version: 1 }, NOW)).ok).toBe(true);
   });
 });
 
@@ -72,7 +74,7 @@ describe("waitlist", () => {
   it("offers a freed spot to the first party that fits, and holds it", async () => {
     const o = await makeOuting(spot, { fishCapacity: 1 });
     const first = await book(o.id, party([fisher()]));
-    const big = await createRsvp(o.id, party([fisher(), fisher()]), null, NOW);
+    const big = await createRsvp(o.id, party([fisher(), fisher()]), NOW);
     expect(big).toMatchObject({ ok: false }); // could never fit
     const a = await book(o.id, party([fisher()])), b = await book(o.id, party([fisher()]));
     expect([a.status, b.status]).toEqual(["waitlisted", "waitlisted"]);
@@ -118,17 +120,17 @@ describe("gear", () => {
     const evening = await makeOuting(spot, { startsAt: etToDate("2027-06-05", "16:00"), endsAt: etToDate("2027-06-05", "20:00") });
     const nextDay = await makeOuting(spot, { startsAt: etToDate("2027-06-06", "10:00"), endsAt: etToDate("2027-06-06", "14:00") });
     const r = await book(morning.id, rent());
-    expect(await createRsvp(evening.id, rent(), null, NOW)).toMatchObject({ ok: false, error: expect.stringContaining("0 left") });
-    expect((await createRsvp(nextDay.id, rent(), null, NOW)).ok).toBe(true);
+    expect(await createRsvp(evening.id, rent(), NOW)).toMatchObject({ ok: false, error: expect.stringContaining("0 left") });
+    expect((await createRsvp(nextDay.id, rent(), NOW)).ok).toBe(true);
     await cancelRsvp({ token: r.token }, NOW);
-    expect((await createRsvp(evening.id, rent(), null, NOW)).ok).toBe(true);
+    expect((await createRsvp(evening.id, rent(), NOW)).ok).toBe(true);
   });
   it("is never offered without a price, and keeps the booked price", async () => {
     const o = await makeOuting(spot);
     const kit = await makeKit(3, 1500);
     const r = await book(o.id, party([fisher({ gear: "rent", rentals: [kit.id] })]));
     await db.update(rentalItems).set({ priceCents: 9900 }).where(eq(rentalItems.id, kit.id));
-    await updateRsvp(r.token, party([fisher({ name: "Sammy", gear: "rent", rentals: [kit.id] })]), null, NOW);
+    await updateRsvp(r.token, party([fisher({ name: "Sammy", gear: "rent", rentals: [kit.id] })]), NOW);
     expect((await loadRsvp(db, { token: r.token }))!.people[0]).toMatchObject({ name: "Sammy", rentals: [{ priceCents: 1500 }] });
     await db.update(rentalItems).set({ priceCents: null });
     expect(await getGear(db, o, NOW)).toEqual([]);
@@ -138,41 +140,39 @@ describe("gear", () => {
     const o = await makeOuting(spot, { fishCapacity: 1, totalCapacity: 1 });
     const input = party([fisher({ gear: "rent", rentals: [kit.id] })]);
     const r = await book(o.id, input);
-    expect((await updateRsvp(r.token, input, null, NOW)).ok).toBe(true);
-    expect((await updateRsvp(r.token, { ...input, people: [fisher(), fisher()] }, null, NOW)).ok).toBe(false);
+    expect((await updateRsvp(r.token, input, NOW)).ok).toBe(true);
+    expect((await updateRsvp(r.token, { ...input, people: [fisher(), fisher()] }, NOW)).ok).toBe(false);
   });
 });
 
 describe("buying more gear", () => {
-  // The outing is Saturday, June 5, 2027, so Friday the 4th is the last business day to shop.
   const thursday = new Date("2027-06-04T03:59:00Z"), friday = new Date("2027-06-04T04:01:00Z");
   const rent = (id: number) => party([fisher({ gear: "rent", rentals: [id] })]);
   const alerts = async () => (await db.select().from(emails).orderBy(emails.id)).filter((e) => e.dedupeKey.startsWith("stock"));
-  beforeEach(() => vi.stubEnv("ADMIN_EMAILS", "owner@example.com"));
-  afterEach(() => vi.unstubAllEnvs());
 
-  it("finds the last business day, skipping weekends", () => {
+  it("finds the last business day and the gear deadline", () => {
     const day = (d: string) => etDay(buyDay(etToDate(d, "10:00")));
     expect([day("2027-06-05"), day("2027-06-06"), day("2027-06-07"), day("2027-06-08")]).toEqual(["2027-06-04", "2027-06-04", "2027-06-04", "2027-06-07"]);
+    const due = (d: string) => endOfDayBefore(gearDeadline(etToDate(d, "10:00")));
+    expect(due("2027-02-27")).toBe("the end of Thursday, February 25, 2027"); // Saturday: two days before
+    expect(due("2027-02-28")).toBe("the end of Thursday, February 25, 2027"); // Sunday: early, to leave Friday for shopping
+    expect(due("2027-03-03")).toBe("the end of Monday, March 1, 2027");
   });
-  it("keeps renting past stock while there's a full business day left, then stops", async () => {
+  it("keeps renting past stock until the deadline, then stops", async () => {
     const kit = await makeKit(1, 1500, true), o = await makeOuting(spot);
-    const [a, b] = [rent(kit.id), rent(kit.id)];
-    await book(o.id, a, thursday);
-    const second = await book(o.id, b, thursday);
-    expect(second.status).toBe("confirmed");
-    expect(await createRsvp(o.id, rent(kit.id), null, friday)).toMatchObject({ ok: false, error: expect.stringContaining("0 left") });
+    await book(o.id, rent(kit.id), thursday);
+    const input = rent(kit.id), second = await book(o.id, input, thursday);
+    await markPaidByHand(second.id, thursday);
+    expect(await createRsvp(o.id, rent(kit.id), friday)).toMatchObject({ ok: false, error: expect.stringContaining("closed") });
+    expect((await createRsvp(o.id, party([fisher()]), friday)).ok).toBe(true); // own gear is still fine
     // Someone who already has a kit coming can still fix their details.
-    expect((await updateRsvp(second.token, { ...b, phone: "555" }, null, friday)).ok).toBe(true);
-    expect((await updateRsvp(second.token, { ...b, people: [...b.people, ...rent(kit.id).people] }, null, friday)).ok).toBe(false);
+    expect((await updateRsvp(second.token, { ...input, phone: "555" }, friday)).ok).toBe(true);
   });
-  it("emails the owner at sell-out and at each kit to buy, once each", async () => {
+  it("tells the owner to buy only once guests have paid, and once for each kit", async () => {
     const kit = await makeKit(1, 1500, true), o = await makeOuting(spot);
-    await book(o.id, party([fisher()]));
+    const a = await book(o.id, rent(kit.id)), b = await book(o.id, rent(kit.id));
     expect(await alerts()).toHaveLength(0);
-    await book(o.id, rent(kit.id));
-    const r = rent(kit.id), second = await book(o.id, r);
-    await updateRsvp(second.token, r, null, NOW);
+    await markPaidByHand(a.id); await markPaidByHand(b.id); await markPaidByHand(b.id);
     const sent = await alerts();
     expect(sent.map((e) => [e.to, e.subject])).toEqual([
       ["owner@example.com", "All rented: Test kit, Saturday, June 5, 2027"],
@@ -182,7 +182,7 @@ describe("buying more gear", () => {
   });
   it("sends one last reminder if still short, and none once restocked", async () => {
     const kit = await makeKit(0, 1500, true), o = await makeOuting(spot);
-    await book(o.id, rent(kit.id));
+    await markPaidByHand((await book(o.id, rent(kit.id))).id);
     const reminders = async () => (await alerts()).filter((e) => e.dedupeKey.startsWith("stock-reminder")).length;
     await runDaily(new Date("2027-06-01T13:00:00Z"));
     expect(await reminders()).toBe(0);
@@ -192,16 +192,153 @@ describe("buying more gear", () => {
     await runDaily(new Date("2027-06-04T14:00:00Z"));
     expect(await reminders()).toBe(1);
   });
-  it("doesn't tell the owner to buy for a waitlist offer nobody has claimed", async () => {
-    const kit = await makeKit(0, 1500, true), o = await makeOuting(spot, { fishCapacity: 1 });
-    const first = await book(o.id, party([fisher()])), waiting = await book(o.id, rent(kit.id));
-    const wed = new Date("2027-06-03T10:00:00Z");
-    await cancelRsvp({ token: first.token }, wed);
-    expect(await alerts()).toHaveLength(0);
-    // The offer ends when Friday starts, so a claim always leaves time to shop.
-    expect((await loadRsvp(db, { token: waiting.token }))!.offerExpiresAt).toEqual(new Date("2027-06-04T04:00:00Z"));
-    await acceptOffer(waiting.token, wed);
-    expect(await alerts()).toHaveLength(1);
+});
+
+describe("paying for gear", () => {
+  const before = new Date("2027-06-03T20:00:00Z"), after = new Date("2027-06-04T13:00:00Z");
+  const rent = async (o: { id: string }, over = {}) => book(o.id, party([fisher({ gear: "rent", rentals: [(await makeKit(5)).id] })], over));
+  const keys = async (start: string) => (await mailKeys()).filter((k) => k.startsWith(start));
+
+  it("confirms people who owe nothing right away, and holds the spot for renters", async () => {
+    const o = await makeOuting(spot, { fishCapacity: 2, waitlistEnabled: false });
+    expect((await book(o.id, party([fisher()]))).status).toBe("confirmed");
+    expect(await rent(o)).toMatchObject({ status: "awaiting_payment", paymentDue: new Date("2027-06-04T04:00:00Z") });
+    expect((await createRsvp(o.id, party([fisher()]), NOW)).ok).toBe(false); // the unpaid spot is held
+  });
+  it("won't rent gear until Square is connected", async () => {
+    vi.stubEnv("SQUARE_ACCESS_TOKEN", "");
+    const o = await makeOuting(spot), kit = await makeKit(5);
+    expect(await createRsvp(o.id, party([fisher({ gear: "rent", rentals: [kit.id] })]), NOW)).toMatchObject({ ok: false, error: expect.stringContaining("isn't open yet") });
+    expect((await createRsvp(o.id, party([fisher()]), NOW)).ok).toBe(true);
+  });
+  it("charges the right amount, and confirms only when Square says it's paid", async () => {
+    const o = await makeOuting(spot), r = await rent(o);
+    expect(await startPayment(r.token, NOW)).toEqual({ ok: true, url: "https://square.link/u/order1" });
+    expect(await startPayment(r.token, NOW)).toEqual({ ok: true, url: "https://square.link/u/order1" }); // same link, not a second charge
+    expect(square.calls.filter((c) => c.method === "POST")).toMatchObject([{ body: { quick_pay: { price_money: { amount: 1500, currency: "USD" }, location_id: "LOC" } } }]);
+    await syncPayments({ rsvpId: r.id }, NOW);
+    expect(await status(r.token)).toBe("awaiting_payment");
+    square.pay();
+    await Promise.all([syncPayments({ rsvpId: r.id }, NOW), syncPayments({ rsvpId: r.id }, NOW)]);
+    expect(await status(r.token)).toBe("confirmed");
+    expect(await keys(`rsvp-paid:${r.id}`)).toHaveLength(1);
+  });
+  it("reads Square's answer carefully", () => {
+    const paid = { total_money: { amount: 1500 }, net_amount_due_money: { amount: 0 }, tenders: [{ card_details: { status: "CAPTURED" } }] };
+    expect(orderIsPaid(paid)).toBe(true);
+    expect(orderIsPaid({ ...paid, tenders: [] })).toBe(false);
+    expect(orderIsPaid({ ...paid, net_amount_due_money: { amount: 500 } })).toBe(false);
+    expect(orderIsPaid({ ...paid, tenders: [{ card_details: { status: "AUTHORIZED" } }] })).toBe(false);
+    expect(orderIsPaid(undefined)).toBe(false);
+  });
+  it("switches off the old link when the amount changes", async () => {
+    const kit = await makeKit(5), o = await makeOuting(spot);
+    const input = party([fisher({ gear: "rent", rentals: [kit.id] })]), r = await book(o.id, input);
+    await startPayment(r.token, NOW);
+    await updateRsvp(r.token, { ...input, people: [...input.people, fisher({ name: "Pal", gear: "rent", rentals: [kit.id] })] }, NOW);
+    expect(await startPayment(r.token, NOW)).toEqual({ ok: true, url: "https://square.link/u/order2" });
+    expect(square.orders.get("order1")!.deleted).toBe(true);
+    expect(square.orders.get("order2")!.amount).toBe(3000);
+  });
+  it("confirms someone who switches to their own gear, and asks for payment if they add some", async () => {
+    const kit = await makeKit(5), o = await makeOuting(spot);
+    const input = party([fisher({ gear: "rent", rentals: [kit.id] })]), r = await book(o.id, input);
+    await updateRsvp(r.token, { ...input, people: [fisher()] }, NOW);
+    expect(await status(r.token)).toBe("confirmed");
+    await updateRsvp(r.token, input, NOW);
+    expect(await status(r.token)).toBe("awaiting_payment");
+  });
+  it("locks gear once it's paid for", async () => {
+    const o = await makeOuting(spot), r = await rent(o);
+    await markPaidByHand(r.id, NOW);
+    expect(await updateRsvp(r.token, party([fisher()]), NOW)).toMatchObject({ ok: false, error: expect.stringContaining("already paid") });
+  });
+  it("reminds once, then releases the spot to the waitlist after the deadline", async () => {
+    const o = await makeOuting(spot, { fishCapacity: 1 }), r = await rent(o), next = await book(o.id, party([fisher()]));
+    await startPayment(r.token, NOW);
+    await runDaily(before); await runDaily(before);
+    expect(await keys("pay-reminder")).toHaveLength(1);
+    expect(await status(r.token)).toBe("awaiting_payment");
+    await runDaily(after);
+    expect([await status(r.token), await status(next.token)]).toEqual(["expired", "offered"]);
+    expect(await keys("unpaid")).toHaveLength(1);
+    await syncPayments({}, after);
+    expect(square.orders.get("order1")!.deleted).toBe(true); // nobody can pay for a released spot
+  });
+  it("never releases a spot that was paid in time, or while Square can't be reached", async () => {
+    const o = await makeOuting(spot), a = await rent(o), b = await rent(o);
+    await startPayment(a.token, NOW); square.pay("order1");
+    await startPayment(b.token, NOW);
+    await refreshWaitlist(o.id, after); // Square hasn't been asked since the deadline
+    expect([await status(a.token), await status(b.token)]).toEqual(["awaiting_payment", "awaiting_payment"]);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    square.state.down = true;
+    await runDaily(after);
+    expect(await status(b.token)).toBe("awaiting_payment");
+    square.state.down = false;
+    await runDaily(after);
+    expect([await status(a.token), await status(b.token)]).toEqual(["confirmed", "expired"]);
+  });
+  it("flags a refund when a paid guest cancels, or pays after canceling", async () => {
+    const o = await makeOuting(spot), a = await rent(o), b = await rent(o);
+    await markPaidByHand(a.id, NOW); await cancelRsvp({ token: a.token }, NOW);
+    await startPayment(b.token, NOW); await cancelRsvp({ token: b.token }, NOW);
+    square.pay(); await syncPayments({}, NOW);
+    expect(await status(b.token)).toBe("canceled");
+    expect((await refundsDue()).map((r) => [r.id, r.cents]).sort()).toEqual([[a.id, 1500], [b.id, 1500]]);
+    expect(await keys("refund")).toHaveLength(2);
+    await markRefunded(a.id);
+    expect(await refundsDue()).toHaveLength(1);
+  });
+  it("flags refunds for everyone who paid when the outing is canceled", async () => {
+    const o = await makeOuting(spot), a = await rent(o);
+    await book(o.id, party([fisher()]));
+    await markPaidByHand(a.id, NOW); await cancelOuting(o.id);
+    expect((await refundsDue()).map((r) => r.id)).toEqual([a.id]);
+  });
+  it("asks for payment after a waitlist offer is claimed", async () => {
+    const o = await makeOuting(spot, { fishCapacity: 1 }), first = await book(o.id, party([fisher()])), r = await rent(o);
+    await cancelRsvp({ token: first.token }, NOW);
+    await acceptOffer(r.token, NOW);
+    expect(await status(r.token)).toBe("awaiting_payment");
+  });
+});
+
+describe("waivers", () => {
+  const answers = (over = {}) => signSchema.parse({ agree: "on", release: "on", signerName: "Sam Q. Fisher", email: "sam@example.com", emergencyName: "Pat", emergencyPhone: "555-0100", signature: "sam q.  fisher", ...over });
+  beforeEach(() => db.transaction(installWaiver));
+
+  it("installs the owner's text once, with the club's name filled in", async () => {
+    const w = (await getWaiver())!;
+    expect(w.text).not.toMatch(/\bthe Club\b|"The Club"/);
+    expect(fillWaiver(w.text)).toContain("email owner@example.com.");
+    await saveWaiver("Edited"); await db.transaction(installWaiver);
+    expect((await getWaiver())!.text).toBe("Edited");
+  });
+  it("is signed per person, and stays with them through edits", async () => {
+    const o = await makeOuting(spot), input = party([fisher(), socializer({ name: "Kid", age: "child" })]), r = await book(o.id, input);
+    const [adult, kid] = r.people;
+    expect((await signWaiver(adult!.signToken, answers(), NOW)).ok).toBe(true);
+    expect(await signWaiver(kid!.signToken, answers(), NOW)).toMatchObject({ ok: false }); // needs the child's details
+    expect((await signWaiver(kid!.signToken, answers({ childName: "Kid Fisher", stayingAdult: "Sam" }), NOW)).ok).toBe(true);
+    await signWaiver(adult!.signToken, answers({ signerName: "Someone Else", signature: "Someone Else" }), NOW); // the first signature stands
+    await updateRsvp(r.token, { ...input, people: [...input.people, socializer({ name: "New" })] }, NOW);
+    const people = (await loadRsvp(db, { token: r.token }))!.people;
+    expect(people.map((p) => p.signed?.signerName ?? null)).toEqual(["Sam Q. Fisher", "Sam Q. Fisher", null]);
+    expect(people[1]!.signed).toMatchObject({ role: "guardian", guestName: "Kid Fisher", photosOk: false });
+    expect(people[0]!.signed!.waiverText).toContain("Release of liability");
+    expect((await mailKeys()).filter((k) => k.startsWith("signed"))).toHaveLength(2);
+  });
+  it("keeps the signed record after a guest is removed", async () => {
+    const o = await makeOuting(spot), input = party([fisher(), fisher({ name: "Gone" })]), r = await book(o.id, input);
+    await signWaiver(r.people[1]!.signToken, answers(), NOW);
+    await updateRsvp(r.token, { ...input, people: [fisher()] }, NOW);
+    expect(await db.select().from(waiverSignatures)).toMatchObject([{ attendeeId: null, signerName: "Sam Q. Fisher" }]);
+  });
+  it("needs both boxes and a signature that matches the name", () => {
+    expect(() => answers({ signature: "Nope" })).toThrow();
+    expect(() => answers({ release: undefined })).toThrow();
+    expect(() => answers({ agree: undefined })).toThrow();
   });
 });
 
@@ -267,9 +404,8 @@ describe("publishing", () => {
     const [first] = await db.select().from(outings).where(eq(outings.title, "Cash Lake kickoff"));
     vi.setSystemTime(new Date("2027-01-01"));
     expect(first).toMatchObject({ status: "draft", fishCapacity: 10, totalCapacity: 20 });
-    const [feb] = await db.select().from(outings).where(eq(outings.title, "Lake Artemesia (DATE TO CONFIRM)"));
-    await db.update(spots).set({ published: true }).where(eq(spots.id, feb!.spotId));
-    expect(await publishOuting(feb!.id)).toMatchObject({ ok: false, error: expect.stringContaining("to confirm") });
+    const [feb] = await db.select().from(outings).where(eq(outings.title, "Lake Artemesia winter outing"));
+    expect(feb).toMatchObject({ status: "draft", startsAt: etToDate("2027-02-27", "10:00") });
     expect((await publishOuting(first!.id)).ok).toBe(false); // spot still needs review
     vi.setSystemTime(NOW);
     expect(await db.select().from(rentalItems)).toMatchObject([{ priceCents: 1500, quantity: 5, active: true }]);

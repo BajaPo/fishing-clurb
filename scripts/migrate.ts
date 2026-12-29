@@ -3,7 +3,7 @@ config({ path: [".env.local", ".env"], quiet: true });
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
-import { addStarterContent } from "../src/db/starter";
+import { addStarterContent, installWaiver } from "../src/db/starter";
 
 async function main() {
   const url = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
@@ -18,6 +18,7 @@ async function main() {
     const db = drizzle(client);
     await migrate(db, { migrationsFolder: "./drizzle" });
     const added = await db.transaction((tx) => addStarterContent(tx as never));
+    await db.transaction((tx) => installWaiver(tx as never));
     console.log(`Database is up to date.${added ? " Added starter content (spots and outings unpublished)." : ""}`);
   } finally {
     await client.end();

@@ -6,7 +6,7 @@ import { etToDate } from "@/lib/time";
 import { newId } from "@/lib/tokens";
 
 export const NOW = new Date("2027-05-01T12:00:00Z");
-export const reset = () => db.execute(sql`truncate spots, outings, rsvps, attendees, attendee_rentals, rental_items, subscribers, emails, settings, rate_limits, login_tokens, sessions restart identity cascade`);
+export const reset = () => db.execute(sql`truncate spots, outings, rsvps, attendees, attendee_rentals, rental_items, subscribers, emails, settings, payments, waiver_signatures, rate_limits, login_tokens, sessions restart identity cascade`);
 
 export async function makeSpot(over: Partial<Spot> = {}) {
   const [s] = await db.insert(spots).values({ name: "Test Pond", address: "1 Test Rd", waterType: "nontidal", seating: "bring_chair", published: true, ...over }).returning();
@@ -24,8 +24,8 @@ export async function makeKit(quantity: number, priceCents = 1500, buyMore = fal
   return i!;
 }
 export const fisher = (over: Partial<PersonInput> = {}): PersonInput =>
-  ({ name: "Sam", activity: "fish", is16Plus: true, license: "yes", gear: "own", rentals: [], wantsHelp: false, ...over });
+  ({ name: "Sam", activity: "fish", age: "adult", license: "yes", gear: "own", rentals: [], wantsHelp: false, ...over });
 export const socializer = (over: Partial<PersonInput> = {}): PersonInput => fisher({ activity: "socialize", license: null, gear: null, ...over });
 let n = 0;
 export const party = (people: PersonInput[], over: Partial<RsvpInput> = {}): RsvpInput =>
-  ({ email: `guest${++n}@example.com`, phone: "", people, notes: "", isAdult: true, waiver: false, joinList: false, ...over });
+  ({ email: `guest${++n}@example.com`, phone: "", people, notes: "", isAdult: true, joinList: false, ...over });

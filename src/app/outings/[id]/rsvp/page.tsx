@@ -5,11 +5,10 @@ import { submitRsvp } from "@/app/actions";
 import { canRsvp, spotsLeft } from "@/components/outing-bits";
 import { RsvpForm } from "@/components/rsvp-form";
 import { db } from "@/db";
-import { getGear } from "@/lib/booking";
+import { getGear, rentalsClosed } from "@/lib/booking";
 import { licenseInfo } from "@/lib/labels";
 import { getPublicOuting } from "@/lib/public-outings";
-import { getWaiver } from "@/lib/settings";
-import { formatRange } from "@/lib/time";
+import { endOfDayBefore, formatRange, gearDeadline } from "@/lib/time";
 
 export const metadata: Metadata = { title: "RSVP", robots: { index: false } };
 
@@ -25,7 +24,7 @@ export default async function RsvpPage({ params }: PageProps<"/outings/[id]/rsvp
       <p className="mt-4 text-xl font-bold">{o.title}</p>
       <p>{o.day}, {formatRange(o.startsAt, o.endsAt)}<br />{o.spot.name}</p>
       <p className="mt-2 mb-8">{spotsLeft(o)} The outing itself is free. <Link href={`/outings/${id}`}>See the details</Link></p>
-      <RsvpForm mode="new" submit={submitRsvp.bind(null, id)} license={licenseInfo({ ...o.spot, ...o })} gear={gear} askWaiver={Boolean(await getWaiver())} />
+      <RsvpForm mode="new" submit={submitRsvp.bind(null, id)} license={licenseInfo({ ...o.spot, ...o })} gear={gear} rentalsClosed={rentalsClosed(o)} payBy={endOfDayBefore(gearDeadline(o.startsAt))} />
     </>
   );
 }

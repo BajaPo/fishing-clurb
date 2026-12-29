@@ -11,6 +11,7 @@ import { endSession, redeemLogin, requestLogin, requireAdmin, setSessionCookie }
 import { cancelRsvp, refreshWaitlist } from "@/lib/booking";
 import { flushEmails } from "@/lib/mailer";
 import { sendNotice } from "@/lib/notices";
+import { markPaidByHand, markRefunded, syncPayments } from "@/lib/payments";
 import { cancelOuting, duplicateOuting, outingSchema, publishOuting, saveOuting, saveSpot, spotSchema } from "@/lib/outing-admin";
 import { hitByVisitor, TOO_MANY } from "@/lib/rate-limit";
 import { emailField } from "@/lib/rsvp-schema";
@@ -91,6 +92,18 @@ export async function checkIn(attendeeId: number, here: boolean): Promise<Action
     .where(here ? and(eq(attendees.id, attendeeId), isNull(attendees.checkedInAt)) : eq(attendees.id, attendeeId));
   revalidatePath("/admin", "layout");
 }
+export async function paidByHand(rsvpId: number): Promise<ActionState> {
+  await requireAdmin();
+  await syncPayments({ rsvpId }); // they may have paid through Square after all
+  await markPaidByHand(rsvpId);
+  send();
+  revalidatePath("/admin", "layout");
+}
+export async function refunded(rsvpId: number): Promise<ActionState> {
+  await requireAdmin();
+  await markRefunded(rsvpId);
+  revalidatePath("/admin", "layout");
+}
 export async function removeRsvp(id: number): Promise<ActionState> {
   await requireAdmin();
   const r = await cancelRsvp({ id });
@@ -138,7 +151,7 @@ export async function submitWaiver(data: FormData): Promise<ActionState> {
   if (!text.success) return problems(text.error);
   await saveWaiver(text.data);
   revalidatePath("/", "layout");
-  return { ok: text.data ? "Saved. New RSVPs must agree to this." : "Removed. RSVPs no longer ask about a waiver." };
+  return { ok: text.data ? "Saved. Anyone who signs from now on signs this version." : "Removed. Nobody is asked to sign a waiver." };
 }
 export async function retryEmails(): Promise<ActionState> {
   await requireAdmin();

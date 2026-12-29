@@ -16,14 +16,15 @@ const outing = (over: Partial<Outing> = {}) => ({ id: "abc", title: "Covert carp
 
 describe("RSVP questions", () => {
   it("skips license and gear for people who are only socializing", () => {
-    expect(asks({ activity: "socialize", is16Plus: true }, true)).toEqual({ license: false, gear: false });
+    expect(asks({ activity: "socialize", age: "adult" }, true)).toEqual({ license: false, gear: false });
     expect(cleanPerson(socializer({ license: "no", gear: "rent", rentals: [1], wantsHelp: true }), true))
       .toMatchObject({ license: null, gear: null, rentals: [], wantsHelp: false });
   });
   it("asks about a license only for people 16+ who fish where one is needed", () => {
-    expect(asks({ activity: "fish", is16Plus: true }, true).license).toBe(true);
-    expect(asks({ activity: "fish", is16Plus: false }, true).license).toBe(false);
-    expect(asks({ activity: "fish", is16Plus: true }, false).license).toBe(false);
+    expect(asks({ activity: "fish", age: "adult" }, true).license).toBe(true);
+    expect(asks({ activity: "fish", age: "teen" }, true).license).toBe(true);
+    expect(asks({ activity: "fish", age: "child" }, true).license).toBe(false);
+    expect(asks({ activity: "fish", age: "adult" }, false).license).toBe(false);
   });
   it("rejects missing answers", () => {
     expect(cleanPerson(fisher({ license: null }), true)).toHaveProperty("error");
@@ -33,6 +34,7 @@ describe("RSVP questions", () => {
   it("needs an adult and a sensible group size", () => {
     expect(rsvpSchema.safeParse({ ...party([fisher()]), isAdult: false }).success).toBe(false);
     expect(rsvpSchema.safeParse(party(Array(7).fill(fisher()))).success).toBe(false);
+    expect(rsvpSchema.safeParse(party([fisher({ age: "teen" })])).success).toBe(false);
     expect(rsvpSchema.safeParse(party([])).success).toBe(false);
   });
   it("names the right license for the water, and mentions trout only when relevant", () => {

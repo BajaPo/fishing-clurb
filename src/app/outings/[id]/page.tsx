@@ -9,9 +9,10 @@ import { Badges, canRsvp, spotsLeft } from "@/components/outing-bits";
 import { refreshWaitlist } from "@/lib/booking";
 import { LICENSE_URL, licenseInfo, mapLink, SEATING_LABELS, WATER_LABELS } from "@/lib/labels";
 import { flushEmails } from "@/lib/mailer";
+import { syncPayments } from "@/lib/payments";
 import { getPublicOuting } from "@/lib/public-outings";
 import { hoursText, seasonText } from "@/lib/season";
-import { formatRange } from "@/lib/time";
+import { endOfDayBefore, formatRange, gearDeadline } from "@/lib/time";
 
 const load = cache(getPublicOuting);
 
@@ -49,7 +50,7 @@ export default async function OutingPage({ params }: PageProps<"/outings/[id]">)
     </>
   );
 
-  if (o.waitlistEnabled) after(async () => { await refreshWaitlist(o.id); await flushEmails(); });
+  after(async () => { await syncPayments({ outingId: o.id }, new Date(), 300); await refreshWaitlist(o.id); await flushEmails(); });
   const s = o.spot;
   const license = licenseInfo({ ...s, ...o });
   const season = seasonText(s), hours = hoursText(s);
@@ -82,7 +83,7 @@ export default async function OutingPage({ params }: PageProps<"/outings/[id]">)
         {o.whatToBring && <Row label="What to bring">{o.whatToBring}</Row>}
         <Row label="Water">{WATER_LABELS[s.waterType]}</Row>
         <Row label="Fishing license">{license.text}{"\n"}<a href={LICENSE_URL}>Licenses from Maryland DNR</a></Row>
-        <Row label="Cost">The outing is free. If you rent gear, you pay in person.</Row>
+        <Row label="Cost">The outing is free. If you rent gear, you pay for it online to confirm your spot, by {endOfDayBefore(gearDeadline(o.startsAt))}.</Row>
       </dl>
       {(rules.length > 0 || season || hours) && (
         <section className="panel mt-6" aria-labelledby="rules">

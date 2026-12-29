@@ -2,6 +2,14 @@ import type { Tx } from ".";
 import { outings, rentalItems, settings, spots } from "./schema";
 import { etToDate } from "@/lib/time";
 import { newId } from "@/lib/tokens";
+import { saveWaiver } from "@/lib/settings";
+import { WAIVER_TEXT } from "@/content/waiver";
+
+/** Puts the owner's December 29, 2026 waiver on the site, once. Later edits in admin are left alone. */
+export async function installWaiver(tx: Tx) {
+  const claimed = await tx.insert(settings).values({ key: "waiver_2026_12_29", value: 1 }).onConflictDoNothing().returning();
+  if (claimed.length) await saveWaiver(WAIVER_TEXT, tx);
+}
 
 /**
  * The real starter content, added once to an empty database. Everything here is
@@ -29,7 +37,7 @@ export async function addStarterContent(tx: Tx) {
     adminNotes: [
       "NEEDS REVIEW before publishing:",
       "- Read the refuge's current rules at the link above.",
-      "- Done: the refuge cleared the club for April 2027 (told to us by the owner).",
+      "- Done: the refuge cleared the club for April 2027, and the owner confirmed April 10.",
       "- Bait: refuge material says earthworms are the only live bait allowed.",
       "- Lead: check whether the ban now covers more than sinkers.",
       "- The address is the refuge visitor center. Confirm where to park and meet.",
@@ -56,7 +64,7 @@ export async function addStarterContent(tx: Tx) {
   });
   await tx.insert(outings).values({
     id: newId(),
-    title: "Lake Artemesia (DATE TO CONFIRM)", // can't be published while it says this
+    title: "Lake Artemesia winter outing",
     startsAt: etToDate("2027-02-27", "10:00"),
     endsAt: etToDate("2027-02-27", "14:00"),
     spotId: others.find((s) => s.name === "Lake Artemesia")!.id,
