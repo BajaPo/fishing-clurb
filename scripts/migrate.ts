@@ -18,7 +18,7 @@ async function main() {
     const db = drizzle(client);
     await migrate(db, { migrationsFolder: "./drizzle" });
     const added = await db.transaction((tx) => addStarterContent(tx as never));
-    console.log(`Database is up to date.${added ? " Added starter content (all unpublished)." : ""}`);
+    console.log(`Database is up to date.${added ? " Added starter content (spots and outings unpublished)." : ""}`);
   } finally {
     await client.end();
   }

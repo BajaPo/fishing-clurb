@@ -198,7 +198,7 @@ describe("publishing", () => {
     expect(await saveOuting(o.id, form({ day: "2027-11-06", spotId: closed.id }))).toMatchObject({ ok: false, closed: expect.any(Array) });
     expect((await saveOuting(o.id, form({ day: "2027-11-06", spotId: closed.id, confirmClosed: "on" }))).ok).toBe(true);
   });
-  it("adds starter content once, all unpublished", async () => {
+  it("adds starter content once, with outings and spots unpublished", async () => {
     await reset();
     expect(await db.transaction(addStarterContent)).toBe(true);
     expect(await db.transaction(addStarterContent)).toBe(false);
@@ -207,7 +207,7 @@ describe("publishing", () => {
     expect(first).toMatchObject({ status: "draft", fishCapacity: 10, totalCapacity: 20 });
     expect((await publishOuting(first!.id)).ok).toBe(false); // spot still needs review
     vi.setSystemTime(NOW);
-    expect((await db.select().from(rentalItems)).every((i) => !i.active)).toBe(true);
+    expect(await db.select().from(rentalItems)).toMatchObject([{ priceCents: 1500, quantity: 5, active: true }]);
     expect(await db.select().from(rsvps)).toEqual([]);
   });
 });

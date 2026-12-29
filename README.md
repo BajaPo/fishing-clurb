@@ -20,7 +20,7 @@ In Vercel, open the project, then **Settings → Environment Variables**. Add th
 
 Never put real values in this repository: it's public. `.env.example` lists every setting.
 
-Each deploy updates the database by itself. The first one adds your four spots, the April 10 outing and the fishing kit, all unpublished.
+Each deploy updates the database by itself. The first one adds your four spots and the April 10 outing, all unpublished, plus the $15 fishing kit.
 
 ## Common jobs
 

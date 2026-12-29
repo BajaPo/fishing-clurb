@@ -55,10 +55,11 @@ export async function addStarterContent(tx: Tx) {
     status: "draft",
   });
 
-  // Price and quantity aren't known yet, so it stays switched off.
+  // The owner expects 5 to 10 kits. Starts at 5 so we never promise one that isn't there.
   await tx.insert(rentalItems).values({
     name: "Fishing kit",
     description: "Rod, live bait, plastic bait, hooks and bobbers, plus help putting it together. Yours for the whole fishing day.",
+    priceCents: 1500, quantity: 5, active: true,
   });
   return true;
 }
