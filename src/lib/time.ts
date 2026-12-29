@@ -17,4 +17,13 @@ export const formatClock = (d: Date) => et(d).toFormat("h:mm a").replace(":00", 
 export const formatRange = (a: Date, b: Date) => `${formatClock(a)} to ${formatClock(b)}`;
 export const formatStamp = (d: Date) => et(d).toFormat("ccc, LLL d 'at' h:mm a");
 export const addWeeks = (d: Date, weeks: number) => et(d).plus({ weeks }).toJSDate();
+/**
+ * The last business day (Monday to Friday) before an outing. Gear requests that mean
+ * buying more must come in before this day starts, which leaves the whole day to shop.
+ */
+export function buyDay(startsAt: Date): Date {
+  let day = et(startsAt).startOf("day").minus({ days: 1 });
+  while (day.weekday > 5) day = day.minus({ days: 1 });
+  return day.toJSDate();
+}
 export const dayBounds = (d: Date) => ({ from: et(d).startOf("day").toJSDate(), to: et(d).endOf("day").toJSDate() });

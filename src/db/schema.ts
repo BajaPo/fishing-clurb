@@ -114,6 +114,8 @@ export const rentalItems = pgTable("rental_items", {
   priceCents: integer("price_cents"),
   quantity: integer("quantity").notNull().default(0),
   active: boolean("active").notNull().default(false),
+  /** Keep taking requests when stock runs out, while there's a business day to buy more. */
+  buyMore: boolean("buy_more").notNull().default(false),
   createdAt: createdAt(),
 });
 

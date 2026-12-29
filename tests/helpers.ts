@@ -19,8 +19,8 @@ export async function makeOuting(spot: Spot, over: Partial<Outing> = {}) {
   }).returning();
   return o!;
 }
-export async function makeKit(quantity: number, priceCents = 1500) {
-  const [i] = await db.insert(rentalItems).values({ name: "Test kit", quantity, priceCents, active: true }).returning();
+export async function makeKit(quantity: number, priceCents = 1500, buyMore = false) {
+  const [i] = await db.insert(rentalItems).values({ name: "Test kit", quantity, priceCents, active: true, buyMore }).returning();
   return i!;
 }
 export const fisher = (over: Partial<PersonInput> = {}): PersonInput =>

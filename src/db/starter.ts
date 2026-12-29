@@ -29,7 +29,7 @@ export async function addStarterContent(tx: Tx) {
     adminNotes: [
       "NEEDS REVIEW before publishing:",
       "- Read the refuge's current rules at the link above.",
-      "- Ask the refuge whether a hosted group outing needs a permit.",
+      "- Done: the refuge cleared the club for April 2027 (told to us by the owner).",
       "- Bait: refuge material says earthworms are the only live bait allowed.",
       "- Lead: check whether the ban now covers more than sinkers.",
       "- The address is the refuge visitor center. Confirm where to park and meet.",
@@ -37,11 +37,11 @@ export async function addStarterContent(tx: Tx) {
     ].join("\n"),
   }).returning();
 
-  await tx.insert(spots).values([
+  const others = await tx.insert(spots).values([
     { name: "Lake Artemesia", address: "8200 55th Ave, College Park, MD", county: "Prince George's", waterType: "nontidal", seating: "covered_at_water", seatingNotes: "Covered gazebo on a pier over the lake" },
     { name: "Guilford Park", address: "9900 Guilford Rd, Jessup, MD", county: "Howard", waterType: "nontidal", seating: "covered_nearby", seatingNotes: "Gazebo, fishing pier and picnic pavilion by a half-acre pond" },
     { name: "Fort Smallwood Park", address: "9500 Fort Smallwood Rd, Pasadena, MD", county: "Anne Arundel", waterType: "tidal", seating: "bring_chair", seatingNotes: "380-foot open pier. Bring chairs. Rentable pavilion in the park" },
-  ].map((s) => ({ ...s, adminNotes: "NEEDS REVIEW: visit first, then check season, hours, rules and parking." }) as typeof spots.$inferInsert));
+  ].map((s) => ({ ...s, adminNotes: "NEEDS REVIEW: visit first, then check season, hours, rules and parking." }) as typeof spots.$inferInsert)).returning();
 
   await tx.insert(outings).values({
     id: newId(),
@@ -54,12 +54,23 @@ export async function addStarterContent(tx: Tx) {
     totalCapacity: 20,
     status: "draft",
   });
+  await tx.insert(outings).values({
+    id: newId(),
+    title: "Lake Artemesia (DATE TO CONFIRM)", // can't be published while it says this
+    startsAt: etToDate("2027-02-27", "10:00"),
+    endsAt: etToDate("2027-02-27", "14:00"),
+    spotId: others.find((s) => s.name === "Lake Artemesia")!.id,
+    audience: "public",
+    fishCapacity: 10,
+    totalCapacity: 20,
+    status: "draft",
+  });
 
   // The owner expects 5 to 10 kits. Starts at 5 so we never promise one that isn't there.
   await tx.insert(rentalItems).values({
     name: "Fishing kit",
     description: "Rod, live bait, plastic bait, hooks and bobbers, plus help putting it together. Yours for the whole fishing day.",
-    priceCents: 1500, quantity: 5, active: true,
+    priceCents: 1500, quantity: 5, active: true, buyMore: true,
   });
   return true;
 }

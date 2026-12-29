@@ -1,11 +1,11 @@
 import { and, eq, gt, inArray, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { emails, loginTokens, outings, rateLimits, sessions } from "@/db/schema";
-import { loadOuting, loadRsvps, processWaitlist, withBookingLock } from "./booking";
+import { alertStock, loadOuting, loadRsvps, processWaitlist, withBookingLock } from "./booking";
 import { licenseInfo } from "./labels";
 import { queueEmail } from "./mailer";
 import * as mail from "./templates";
-import { etDay } from "./time";
+import { buyDay, etDay } from "./time";
 
 const DAY = 86_400_000;
 const live = ["confirmed", "waitlisted", "offered"];
@@ -37,6 +37,7 @@ export async function runDaily(now = new Date()) {
       const { outing: o, spot: s } = (await loadOuting(tx, id))!;
       await processWaitlist(tx, o, now);
       const away = o.startsAt.getTime() - now.getTime();
+      if (now.getTime() >= buyDay(o.startsAt).getTime() - DAY) await alertStock(tx, o, now, true); // last nudge if still short
       if (away > 7 * DAY) return;
       const day = etDay(o.startsAt); // a new date gets its own reminders
       for (const r of (await loadRsvps(tx, { outingId: id })).filter((r) => r.status === "confirmed")) {

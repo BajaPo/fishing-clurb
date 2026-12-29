@@ -3,7 +3,7 @@ import type { Message } from "./mailer";
 import { siteUrl } from "./env";
 import { outingIcs } from "./ics";
 import { LICENSE_URL, licenseInfo, mapLink, money } from "./labels";
-import { formatDay, formatRange, formatStamp } from "./time";
+import { buyDay, formatDay, formatRange, formatStamp } from "./time";
 
 export type Party = {
   id: number; token: string; name: string; email: string;
@@ -127,6 +127,24 @@ export const subscribeEmail = (email: string, token: string, already: boolean) =
     "Tap the button to join the mailing list. If you didn't ask for this, ignore this email and we won't write again.",
     { button: "Yes, sign me up", url: `${siteUrl()}/list/${token}` },
   ]);
+export function stockEmail(to: string, o: Outing, g: { name: string; left: number; quantity: number; priceCents: number; canOrder: boolean }, now: Date) {
+  const short = -g.left, day = formatDay(o.startsAt), canStillBuy = now < new Date(buyDay(o.startsAt).getTime() + 86_400_000);
+  const end: Block[] = [
+    "When you have more, raise the number under Gear in admin.",
+    { button: "Update my gear", url: `${siteUrl()}/admin/gear` },
+  ];
+  if (!short) return compose(to, `All rented: ${g.name}, ${day}`, `Every ${g.name.toLowerCase()} is taken`, [
+    `Guests have reserved all ${g.quantity} for ${day}. You have enough for everyone so far.`,
+    g.canOrder ? `Guests can keep asking for more until ${formatDay(buyDay(o.startsAt))} begins, and we'll email you each time you need to buy one.` : "Guests can't request any more.",
+    ...end,
+  ]);
+  return compose(to, `Buy ${short} more: ${g.name}, ${day}`, `Time to buy ${short} more`, [
+    `Guests have reserved ${g.quantity + short} for ${day}, and you have ${g.quantity}.`,
+    `They'll pay ${money(g.priceCents)} each in person, so ${money(g.priceCents * short)} for the ${short} you're short.`,
+    canStillBuy ? `Your last business day to buy is ${formatDay(buyDay(o.startsAt))}.` : "Your last business day to buy has passed, so check this now.",
+    ...end,
+  ]);
+}
 export const loginEmail = (email: string, token: string) => compose(email, "Your admin login link", "Log in to admin", [
   "This link works once and expires in 15 minutes. If you didn't ask for it, ignore this email.",
   { button: "Log in", url: `${siteUrl()}/admin/login/${token}` },

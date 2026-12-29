@@ -22,7 +22,7 @@ export default async function Settings() {
         <ActionForm action={submitWaiver} submit="Save waiver"><label className="block font-bold">Waiver text<textarea className="field mt-1 font-normal" name="text" rows={10} defaultValue={waiver?.text} /></label></ActionForm></section>
       <section><h2>mailing list</h2><p className="my-4"><b>{subs!.n}</b> confirmed {subs!.n === 1 ? "person" : "people"}.</p><a className="btn btn-quiet" href="/admin/settings/export">Download the list</a></section>
       <section><h2>qr code</h2>
-        <p className="my-4">Opens <b>{siteUrl()}/join</b>. {siteUrl().includes("vercel.app") || siteUrl().includes("localhost") ? "Set your own web address before you print this. The code stops working if the address changes." : "Safe to print."}</p>
+        <p className="my-4">Opens <b>{siteUrl()}/join</b>. {siteUrl().includes("localhost") ? "This is a test copy. Don't print it." : siteUrl().includes("vercel.app") ? "You can print this if that's your main Vercel address. It keeps working after you add your own domain, as long as you don't rename or delete the Vercel project." : "Safe to print."}</p>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/join/qr" alt="QR code for the mailing list page" className="w-56" />
         <div className="mt-3 flex flex-wrap gap-3"><a className="btn btn-quiet" href="/join/qr" download>SVG for print</a><a className="btn btn-quiet" href="/join/qr?format=png" download>PNG image</a></div></section>

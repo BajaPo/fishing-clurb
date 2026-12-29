@@ -1,13 +1,13 @@
 import { eq } from "drizzle-orm";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, db } from "@/db";
-import { emails, outings, rentalItems, rsvps, subscribers, type Spot } from "@/db/schema";
+import { emails, outings, rentalItems, rsvps, spots, subscribers, type Spot } from "@/db/schema";
 import { acceptOffer, cancelRsvp, createRsvp, getGear, getUsage, loadRsvp, refreshWaitlist, updateRsvp } from "@/lib/booking";
 import { requestSubscription, confirmSubscription } from "@/lib/subscribe";
 import { runDaily, sendNotice } from "@/lib/notices";
 import { cancelOuting, outingSchema, publishOuting, saveOuting, saveSpot, spotSchema } from "@/lib/outing-admin";
 import { addStarterContent } from "@/db/starter";
-import { etToDate } from "@/lib/time";
+import { buyDay, etDay, etToDate } from "@/lib/time";
 import { fisher, makeKit, makeOuting, makeSpot, NOW, party, reset, socializer } from "./helpers";
 
 let spot: Spot;
@@ -143,6 +143,68 @@ describe("gear", () => {
   });
 });
 
+describe("buying more gear", () => {
+  // The outing is Saturday, June 5, 2027, so Friday the 4th is the last business day to shop.
+  const thursday = new Date("2027-06-04T03:59:00Z"), friday = new Date("2027-06-04T04:01:00Z");
+  const rent = (id: number) => party([fisher({ gear: "rent", rentals: [id] })]);
+  const alerts = async () => (await db.select().from(emails).orderBy(emails.id)).filter((e) => e.dedupeKey.startsWith("stock"));
+  beforeEach(() => vi.stubEnv("ADMIN_EMAILS", "owner@example.com"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("finds the last business day, skipping weekends", () => {
+    const day = (d: string) => etDay(buyDay(etToDate(d, "10:00")));
+    expect([day("2027-06-05"), day("2027-06-06"), day("2027-06-07"), day("2027-06-08")]).toEqual(["2027-06-04", "2027-06-04", "2027-06-04", "2027-06-07"]);
+  });
+  it("keeps renting past stock while there's a full business day left, then stops", async () => {
+    const kit = await makeKit(1, 1500, true), o = await makeOuting(spot);
+    const [a, b] = [rent(kit.id), rent(kit.id)];
+    await book(o.id, a, thursday);
+    const second = await book(o.id, b, thursday);
+    expect(second.status).toBe("confirmed");
+    expect(await createRsvp(o.id, rent(kit.id), null, friday)).toMatchObject({ ok: false, error: expect.stringContaining("0 left") });
+    // Someone who already has a kit coming can still fix their details.
+    expect((await updateRsvp(second.token, { ...b, phone: "555" }, null, friday)).ok).toBe(true);
+    expect((await updateRsvp(second.token, { ...b, people: [...b.people, ...rent(kit.id).people] }, null, friday)).ok).toBe(false);
+  });
+  it("emails the owner at sell-out and at each kit to buy, once each", async () => {
+    const kit = await makeKit(1, 1500, true), o = await makeOuting(spot);
+    await book(o.id, party([fisher()]));
+    expect(await alerts()).toHaveLength(0);
+    await book(o.id, rent(kit.id));
+    const r = rent(kit.id), second = await book(o.id, r);
+    await updateRsvp(second.token, r, null, NOW);
+    const sent = await alerts();
+    expect(sent.map((e) => [e.to, e.subject])).toEqual([
+      ["owner@example.com", "All rented: Test kit, Saturday, June 5, 2027"],
+      ["owner@example.com", "Buy 1 more: Test kit, Saturday, June 5, 2027"],
+    ]);
+    expect(sent[1]!.text).toContain("Friday, June 4, 2027");
+  });
+  it("sends one last reminder if still short, and none once restocked", async () => {
+    const kit = await makeKit(0, 1500, true), o = await makeOuting(spot);
+    await book(o.id, rent(kit.id));
+    const reminders = async () => (await alerts()).filter((e) => e.dedupeKey.startsWith("stock-reminder")).length;
+    await runDaily(new Date("2027-06-01T13:00:00Z"));
+    expect(await reminders()).toBe(0);
+    await runDaily(new Date("2027-06-03T13:00:00Z")); await runDaily(new Date("2027-06-04T13:00:00Z"));
+    expect(await reminders()).toBe(1);
+    await db.update(rentalItems).set({ quantity: 1 });
+    await runDaily(new Date("2027-06-04T14:00:00Z"));
+    expect(await reminders()).toBe(1);
+  });
+  it("doesn't tell the owner to buy for a waitlist offer nobody has claimed", async () => {
+    const kit = await makeKit(0, 1500, true), o = await makeOuting(spot, { fishCapacity: 1 });
+    const first = await book(o.id, party([fisher()])), waiting = await book(o.id, rent(kit.id));
+    const wed = new Date("2027-06-03T10:00:00Z");
+    await cancelRsvp({ token: first.token }, wed);
+    expect(await alerts()).toHaveLength(0);
+    // The offer ends when Friday starts, so a claim always leaves time to shop.
+    expect((await loadRsvp(db, { token: waiting.token }))!.offerExpiresAt).toEqual(new Date("2027-06-04T04:00:00Z"));
+    await acceptOffer(waiting.token, wed);
+    expect(await alerts()).toHaveLength(1);
+  });
+});
+
 const form = (over: Record<string, unknown> = {}) => outingSchema.parse({
   title: "Test outing", day: "2027-06-05", start: "10:00", end: "14:00", spotId: spot.id, audience: "public",
   fishCapacity: "10", totalCapacity: "20", waitlistEnabled: "on", licenseMode: "normal", ...over,
@@ -202,9 +264,12 @@ describe("publishing", () => {
     await reset();
     expect(await db.transaction(addStarterContent)).toBe(true);
     expect(await db.transaction(addStarterContent)).toBe(false);
-    const [first] = await db.select().from(outings);
+    const [first] = await db.select().from(outings).where(eq(outings.title, "Cash Lake kickoff"));
     vi.setSystemTime(new Date("2027-01-01"));
     expect(first).toMatchObject({ status: "draft", fishCapacity: 10, totalCapacity: 20 });
+    const [feb] = await db.select().from(outings).where(eq(outings.title, "Lake Artemesia (DATE TO CONFIRM)"));
+    await db.update(spots).set({ published: true }).where(eq(spots.id, feb!.spotId));
+    expect(await publishOuting(feb!.id)).toMatchObject({ ok: false, error: expect.stringContaining("to confirm") });
     expect((await publishOuting(first!.id)).ok).toBe(false); // spot still needs review
     vi.setSystemTime(NOW);
     expect(await db.select().from(rentalItems)).toMatchObject([{ priceCents: 1500, quantity: 5, active: true }]);

@@ -16,6 +16,7 @@ function GearForm({ item }: { item?: RentalItem }) {
           <label className="block font-bold">How many you have<input className="field mt-1 font-normal" name="quantity" type="number" inputMode="numeric" min={0} max={999} required defaultValue={item?.quantity ?? 0} /></label>
         </div>
         <label className="tick"><input type="checkbox" name="active" defaultChecked={item?.active} />Offer this to guests</label>
+        <label className="tick"><input type="checkbox" name="buyMore" defaultChecked={item?.buyMore} /><span>Take requests when I run out, and email me to buy more<span className="hint block">Stops when there isn&apos;t a full business day (Monday to Friday) left before the outing.</span></span></label>
       </ActionForm></section>
   );
 }

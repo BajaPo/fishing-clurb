@@ -52,6 +52,7 @@ const isLive = (o: Outing) => o.status === "scheduled" || o.status === "changed"
 export function publishBlockers(o: Outing, s: Spot, now = new Date()) {
   const blockers: string[] = [];
   if (o.startsAt <= now) blockers.push("The start time has already passed.");
+  if (/to confirm/i.test(o.title)) blockers.push("The title still says \"to confirm\". Check the date and time, then change the title.");
   if (!s.published) blockers.push(`${s.name} still needs review. Check its details and rules, then mark it as checked.`);
   if (o.audience === "private" && !o.inviteCode) blockers.push("Private outings need an invite code.");
   const closed = o.closedOverrideFor === overrideKey(o) ? [] : closedReasons(s, o.startsAt, o.endsAt);

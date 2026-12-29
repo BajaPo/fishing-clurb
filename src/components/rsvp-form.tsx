@@ -8,7 +8,7 @@ type Person = {
   name: string; activity: "fish" | "socialize" | null; is16Plus: boolean | null;
   license: "yes" | "no" | "unsure" | null; gear: "own" | "rent" | null; rentals: number[]; wantsHelp: boolean;
 };
-type Gear = { id: number; name: string; description: string; priceCents: number; left: number };
+type Gear = { id: number; name: string; description: string; priceCents: number; left: number; canOrder: boolean };
 type Props = {
   license: { required: boolean; name: string; text: string }; gear: Gear[]; askWaiver: boolean;
 } & (
@@ -119,16 +119,16 @@ export function RsvpForm(props: Props) {
               <>
                 <Choices legend={i === 0 ? "Do you have your own gear, or do you need to rent?" : `Does ${who} have gear, or need to rent?`} name={`gear-${i}`} value={p.gear}
                   options={[["own", "Has gear"], ["rent", "Needs to rent"]].map(([v, t]) => [v, i === 0 ? (v === "own" ? "I have gear" : "I need to rent") : t] as ["own" | "rent", string])}
-                  onPick={(v) => update(i, { gear: v, rentals: v === "rent" && gear.length === 1 && gear[0]!.left > asked(gear[0]!.id) ? [gear[0]!.id] : [] })} />
+                  onPick={(v) => update(i, { gear: v, rentals: v === "rent" && gear.length === 1 && (gear[0]!.canOrder || gear[0]!.left > asked(gear[0]!.id)) ? [gear[0]!.id] : [] })} />
                 {p.gear === "rent" && (gear.length ? (
                   <div className="space-y-2" role="group" aria-label="Rental gear">
                     {gear.map((g) => {
                       const on = p.rentals.includes(g.id), left = g.left - asked(g.id);
                       return (
                         <label key={g.id} className="choice items-start!">
-                          <input type="checkbox" className="mt-0.5" checked={on} disabled={!on && left < 1}
+                          <input type="checkbox" className="mt-0.5" checked={on} disabled={!on && left < 1 && !g.canOrder}
                             onChange={() => update(i, { rentals: on ? p.rentals.filter((x) => x !== g.id) : [...p.rentals, g.id] })} />
-                          <span>{g.name}, {money(g.priceCents)}<span className="hint block font-normal">{g.description} {left > 0 ? `${left} left.` : "None left."}</span></span>
+                          <span>{g.name}, {money(g.priceCents)}<span className="hint block font-normal">{g.description} {left > 0 ? `${left} left.` : on ? "This one's yours." : g.canOrder ? "All taken, but we'll get another one for you." : "None left."}</span></span>
                         </label>
                       );
                     })}

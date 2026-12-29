@@ -10,7 +10,7 @@ import { noticeRecipients } from "@/lib/notices";
 import { publishBlockers } from "@/lib/outing-admin";
 import { closedReasons } from "@/lib/season";
 import { summarize } from "@/lib/stats";
-import { formatDay, formatRange, formatStamp } from "@/lib/time";
+import { buyDay, formatDay, formatRange, formatStamp } from "@/lib/time";
 import { callOff, checkIn, deleteDraft, duplicate, notifyGuests, publish, removeRsvp, skipNotice } from "../../../actions";
 
 const Stat = ({ n, label }: { n: number | string; label: string }) => (
@@ -31,14 +31,14 @@ export default async function AdminOuting({ params }: PageProps<"/admin/outings/
   const list = await loadRsvps(db, { outingId: id });
   const t = summarize(list);
   const going = list.filter((r) => r.status === "confirmed"), waiting = list.filter((r) => r.status === "waitlisted" || r.status === "offered");
-  const short = (await getGear(db, o)).filter((g) => g.left < 0);
+  const short = (await getGear(db, o, new Date(), -1, "confirmed")).filter((g) => g.left < 0);
   const live = o.status === "scheduled" || o.status === "changed";
   const { blockers } = publishBlockers(o, s);
   const closed = closedReasons(s, o.startsAt, o.endsAt);
   const invite = `${siteUrl()}/outings/${o.id}/invite?code=${encodeURIComponent(o.inviteCode)}`;
   const warnings = [
     ...closed.map((c) => `Closed-season warning: ${c}`),
-    ...short.map((g) => `You're short ${-g.left} × ${g.name} that day.`),
+    ...short.map((g) => `Buy ${-g.left} more × ${g.name}. Last business day before the outing: ${formatDay(buyDay(o.startsAt))}.`),
     ...(t.fishing > o.fishCapacity || t.total > o.totalCapacity ? ["More people are booked than your limits allow."] : []),
   ];
   return (

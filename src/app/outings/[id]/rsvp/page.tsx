@@ -18,7 +18,7 @@ export default async function RsvpPage({ params }: PageProps<"/outings/[id]/rsvp
   const o = await getPublicOuting(id);
   if (!o) notFound();
   if (o.locked || !canRsvp(o, new Date())) redirect(`/outings/${id}`);
-  const gear = (await getGear(db, o)).map((g) => ({ ...g, left: Math.max(0, g.left) }));
+  const gear = (await getGear(db, o)).map((g) => ({ id: g.id, name: g.name, description: g.description, priceCents: g.priceCents, canOrder: g.canOrder, left: Math.max(0, g.left) }));
   return (
     <>
       <h1 className="pt-2">count me in</h1>

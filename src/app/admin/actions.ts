@@ -115,6 +115,7 @@ const gearSchema = z.object({
   price: z.string().trim().regex(/^(\$?\d{1,4}(\.\d{1,2})?)?$/, "Write the price like 15 or 15.50."),
   quantity: z.coerce.number().int().min(0).max(999),
   active: z.string().optional().transform((v) => v === "on"),
+  buyMore: z.string().optional().transform((v) => v === "on"),
 }).refine((v) => !v.active || v.price !== "", "Set a price before offering this to guests.");
 
 export async function submitGear(id: number | null, data: FormData): Promise<ActionState> {

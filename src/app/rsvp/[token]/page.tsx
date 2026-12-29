@@ -58,7 +58,7 @@ export default async function ManageRsvp({ params, searchParams }: PageProps<"/r
           <details><summary className="display min-h-12 text-3xl">change my RSVP</summary>
             <div className="mt-6">
               <RsvpForm mode="edit" submit={editRsvp.bind(null, token)} license={license} askWaiver={Boolean(waiver && waiver.version !== r.waiverVersion)}
-                gear={(await getGear(db, o, new Date(), r.id)).map((g) => ({ ...g, left: Math.max(0, g.left) }))}
+                gear={(await getGear(db, o, new Date(), r.id)).map((g) => ({ id: g.id, name: g.name, description: g.description, priceCents: g.priceCents, canOrder: g.canOrder, left: Math.max(0, g.left) }))}
                 initial={{ phone: r.phone, notes: r.notes, people: r.people.map((p) => ({ name: p.name, activity: p.activity, is16Plus: p.is16Plus, license: p.license, gear: p.gear, rentals: p.rentals.map((x) => x.itemId), wantsHelp: p.wantsHelp })) }} />
             </div>
           </details>
